@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { Heart, Star, Sparkles, PlayCircle } from 'lucide-react';
 import { optimizeImage } from '@/lib/media';
-import { getMaxOrderLimit } from '@/lib/pricing';
+import { getMaxOrderLimit, resolveProductOffer } from '@/lib/pricing';
 import { Product } from '@/types';
 import { useLuminary } from '@/context/LuminaryContext';
 
@@ -20,20 +20,28 @@ const CATEGORY_LABEL: Record<string, string> = {
 };
 
 export const ProductCard: React.FC<ProductCardProps> = ({ product, onQuickView, onOpenBulkModal }) => {
-  const { wishlist, toggleWishlist, addToCart } = useLuminary();
+  const { wishlist, toggleWishlist, addToCart, offers } = useLuminary();
   const [added, setAdded] = useState(false);
 
   const isWishlisted = wishlist.includes(product.id);
   const outOfStock = product.stock <= 0;
   const bulkSlab = product.isBulkAvailable && product.bulkSlabs && product.bulkSlabs.length > 1 ? product.bulkSlabs[1] : null;
   const hasVariants = Boolean(product.variants && product.variants.length > 0);
-  const isOneUnitLimit = getMaxOrderLimit(product) === 1;
+  const isOneUnitLimit = getMaxOrderLimit(product, offers) === 1;
 
-  // Calculate price range if variants exist
+  const { price: effectiveSellingPrice, offer: activeOffer } = resolveProductOffer(product, offers);
+  const effectiveDiscountPercent =
+    product.mrp > effectiveSellingPrice
+      ? Math.round(((product.mrp - effectiveSellingPrice) / product.mrp) * 100)
+      : product.discountPercent;
+
+  // Calculate price range if variants exist (applying active offer if any)
   const variantPrices = hasVariants
-    ? (product.variants as Array<{ price: number }>).map((v) => v.price).filter((p) => typeof p === 'number' && p > 0)
+    ? (product.variants as Array<{ price: number }>)
+        .map((v) => resolveProductOffer(product, offers, v.price).price)
+        .filter((p) => typeof p === 'number' && p > 0)
     : [];
-  const minVariantPrice = variantPrices.length > 0 ? Math.min(...variantPrices) : product.sellingPrice;
+  const minVariantPrice = variantPrices.length > 0 ? Math.min(...variantPrices) : effectiveSellingPrice;
 
   const handleAdd = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -78,6 +86,11 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onQuickView, 
         )}
 
         <div className="absolute top-3 left-3 flex flex-col gap-1.5 z-10">
+          {activeOffer?.badgeText && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-600 text-white text-[11px] font-bold uppercase tracking-wider shadow-sm">
+              {activeOffer.badgeText}
+            </span>
+          )}
           {product.isBestSeller && (
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-brand-orange-500 text-white text-[11px] font-semibold shadow-sm">
               <Sparkles className="w-3 h-3" />
@@ -161,12 +174,12 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onQuickView, 
         <div className="mt-auto pt-2">
           <div className="flex items-baseline gap-2">
             <span className="text-lg font-bold text-slate-900">
-              {hasVariants && minVariantPrice !== product.sellingPrice ? `From ₹${minVariantPrice.toLocaleString('en-IN')}` : `₹${product.sellingPrice.toLocaleString('en-IN')}`}
+              {hasVariants && minVariantPrice !== effectiveSellingPrice ? `From ₹${minVariantPrice.toLocaleString('en-IN')}` : `₹${effectiveSellingPrice.toLocaleString('en-IN')}`}
             </span>
-            {product.mrp > product.sellingPrice && (
+            {product.mrp > effectiveSellingPrice && (
               <>
                 <span className="text-sm text-slate-400 line-through">₹{product.mrp.toLocaleString('en-IN')}</span>
-                <span className="text-xs font-semibold text-brand-orange-500">{product.discountPercent}% off</span>
+                <span className="text-xs font-semibold text-brand-orange-500">{effectiveDiscountPercent}% off</span>
               </>
             )}
           </div>

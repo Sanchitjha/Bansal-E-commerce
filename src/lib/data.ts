@@ -1,11 +1,13 @@
 import { revalidateTag, unstable_cache } from 'next/cache';
 import { db, plain } from './models';
-import type { CreatorVideo, HeroBanner, Product, SiteSettings } from '@/types';
+import { ensureDiwaliCleanupApplied } from './cleanup-diwali';
+import type { CreatorVideo, HeroBanner, Product, PromoOffer, SiteSettings } from '@/types';
 
 export interface Catalog {
   products: Product[];
   heroBanners: HeroBanner[];
   creatorVideos: CreatorVideo[];
+  offers: PromoOffer[];
   settings: SiteSettings | null;
 }
 
@@ -29,20 +31,22 @@ async function withRetry<T>(fn: () => Promise<T>, attempts = 4): Promise<T> {
  */
 export const getCatalog = unstable_cache(
   async (): Promise<Catalog> => {
-    const { Product, HeroBanner, CreatorVideo, SiteSettings } = await db();
-    const [products, heroBanners, creatorVideos, settings] = await withRetry(() =>
+    await withRetry(() => ensureDiwaliCleanupApplied());
+    const { Product, HeroBanner, CreatorVideo, PromoOffer, SiteSettings } = await db();
+    const [products, heroBanners, creatorVideos, offers, settings] = await withRetry(() =>
       Promise.all([
         Product.find({ status: 'active' }).sort({ priorityOrder: 1, createdAt: -1 }),
         HeroBanner.find({ isActive: true }).sort({ priority: 1 }),
         CreatorVideo.find({ isActive: true }).sort({ priority: 1 }),
+        PromoOffer.find({ isActive: true }).sort({ createdAt: -1 }),
         SiteSettings.findById('singleton'),
       ])
     );
-    return plain<Catalog>({ products, heroBanners, creatorVideos, settings });
+    return plain<Catalog>({ products, heroBanners, creatorVideos, offers, settings });
   },
   // Change the version number whenever the catalog is edited outside the admin panel (a script or the
   // database), so a new deploy does not keep serving the previously cached copy.
-  ['storefront-catalog-v20'],
+  ['storefront-catalog-v21'],
   { tags: ['catalog'], revalidate: 300 }
 );
 

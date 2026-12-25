@@ -1,13 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { revalidateCatalog } from '@/lib/data';
+import { ensureDiwaliCleanupApplied } from '@/lib/cleanup-diwali';
 import { db } from '@/lib/models';
 import { badRequest, requireAdmin, serverError, unauthorized } from '@/lib/api-helpers';
 import { canonicalState } from '@/lib/india';
+import { PROMO_THEMES, isOneOf } from '@/lib/validators';
+import { DEFAULT_ANNOUNCEMENT_MESSAGES, DEFAULT_PROMO_SECTION } from '@/lib/default-settings';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
+    await ensureDiwaliCleanupApplied().catch(() => {});
     const { SiteSettings } = await db();
     return NextResponse.json(await SiteSettings.findById('singleton'));
   } catch (err) {
@@ -27,6 +31,42 @@ function link(v: unknown): string | null {
   } catch {
     return null;
   }
+}
+
+function sanitizePromoSection(raw: unknown) {
+  if (!raw || typeof raw !== 'object') return DEFAULT_PROMO_SECTION;
+  const r = raw as Record<string, unknown>;
+  const theme = isOneOf(PROMO_THEMES, r.theme) ? r.theme : 'emerald';
+  const productIds = Array.isArray(r.productIds)
+    ? r.productIds.map((id) => text(id, 60)).filter(Boolean).slice(0, 12)
+    : [];
+  const highlightCards = Array.isArray(r.highlightCards)
+    ? r.highlightCards
+        .filter((c): c is Record<string, unknown> => !!c && typeof c === 'object')
+        .slice(0, 4)
+        .map((c) => ({
+          badge: text(c.badge, 50),
+          title: text(c.title, 120),
+          subtitle: text(c.subtitle, 200),
+          bullets: Array.isArray(c.bullets) ? c.bullets.map((b) => text(b, 120)).filter(Boolean).slice(0, 6) : [],
+          buttonText: text(c.buttonText, 40) || 'SHOP NOW',
+          destinationUrl: text(c.destinationUrl, 200) || '/collections/all',
+          productId: c.productId ? text(c.productId, 60) : undefined,
+        }))
+    : [];
+
+  return {
+    enabled: !!r.enabled,
+    theme,
+    badgeText: text(r.badgeText, 80),
+    eyebrow: text(r.eyebrow, 80),
+    title: text(r.title, 120),
+    subtitle: text(r.subtitle, 350),
+    ctaLabel: text(r.ctaLabel, 50),
+    ctaHref: text(r.ctaHref, 200) || '/collections/all',
+    productIds,
+    highlightCards,
+  };
 }
 
 export async function PUT(request: NextRequest) {
@@ -65,7 +105,7 @@ export async function PUT(request: NextRequest) {
       return badRequest('Social media links must be full web addresses, e.g. https://instagram.com/yourpage');
     }
 
-    const data = {
+    const data: Record<string, unknown> = {
       websiteName: text(body.websiteName, 80) || 'Luminary',
       logoText: text(body.logoText, 80) || 'Luminary',
       contactPhone: text(body.contactPhone, 30),
@@ -85,10 +125,29 @@ export async function PUT(request: NextRequest) {
       youtubeUrl,
     };
 
+    if (body.announcementEnabled !== undefined) {
+      data.announcementEnabled = !!body.announcementEnabled;
+    }
+    if (body.announcementMessages !== undefined) {
+      const msgs = Array.isArray(body.announcementMessages)
+        ? body.announcementMessages.map((m: unknown) => text(m, 220)).filter(Boolean).slice(0, 12)
+        : DEFAULT_ANNOUNCEMENT_MESSAGES;
+      data.announcementMessages = msgs;
+    }
+    if (body.cartPromoText !== undefined) {
+      data.cartPromoText = text(body.cartPromoText, 200);
+    }
+    if (body.cartPromoTag !== undefined) {
+      data.cartPromoTag = text(body.cartPromoTag, 24);
+    }
+    if (body.promoSection !== undefined) {
+      data.promoSection = sanitizePromoSection(body.promoSection);
+    }
+
     const { SiteSettings, ActivityLog } = await db();
     const settings = await SiteSettings.findOneAndUpdate({ _id: 'singleton' }, { $set: data }, { upsert: true, new: true, setDefaultsOnInsert: true });
 
-    await ActivityLog.create({ adminName: admin.name, action: 'Updated Website Settings', details: 'Store settings modified' });
+    await ActivityLog.create({ adminName: admin.name, action: 'Updated Website Settings', details: 'Store settings / promotions modified' });
 
     revalidateCatalog();
     return NextResponse.json(settings);

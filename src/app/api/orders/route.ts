@@ -13,7 +13,7 @@ import { OrderError, cancelPendingOrder, previousPurchases, newAccessToken, newO
 import { createRazorpayOrder, razorpayConfigured, razorpayKeyId } from '@/lib/payments';
 import { isPincodeBlocked } from '@/lib/pincode';
 import { PAYMENT_METHODS, isOneOf } from '@/lib/validators';
-import { OFFER_PRICE_LIMIT, OFFER_UNITS_PER_CUSTOMER, getMaxOrderLimit, isOfferProduct } from '@/lib/pricing';
+import { getMaxOrderLimit } from '@/lib/pricing';
 
 export const dynamic = 'force-dynamic';
 
@@ -83,12 +83,11 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Limited (offer) products: count every variant line of the same product together.
+    // Limited products (product.maxOrderQuantity or limited promotional offer): count every variant line together.
     const limitedQty = new Map<string, { name: string; limit: number; quantity: number }>();
     for (const item of cart.items) {
-      const limit = getMaxOrderLimit(item.product);
-      // Offer products are handled below by price: only the ₹1 offer itself is once per customer.
-      if (!Number.isFinite(limit) || isOfferProduct(item.product)) continue;
+      const limit = getMaxOrderLimit(item.product, cart.offers);
+      if (!Number.isFinite(limit)) continue;
       const entry = limitedQty.get(item.product._id) ?? { name: item.product.name, limit, quantity: 0 };
       entry.quantity += item.quantity;
       limitedQty.set(item.product._id, entry);
@@ -103,42 +102,56 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // ₹1-style offers: one offer item per customer in total, whichever offer product it is.
-    // (The cart already charges the original price for every offer item after the first one.)
-    const offerItems = cart.items.filter((item) => item.unitPrice <= OFFER_PRICE_LIMIT);
-    const offerUnits = offerItems.reduce((sum, item) => sum + item.quantity, 0);
-    if (offerUnits > OFFER_UNITS_PER_CUSTOMER) {
-      return badRequest(
-        `Only ${OFFER_UNITS_PER_CUSTOMER} ₹1 offer item is allowed per customer. Please keep just one of ${offerItems
-          .map((item) => item.product.name)
-          .join(', ')} in your cart.`
-      );
+    // Limited promotional offers (e.g. max 1 per customer across all products in that offer).
+    const limitedOfferUsage = new Map<string, { name: string; limit: number; quantity: number; productNames: string[] }>();
+    for (const item of cart.items) {
+      if (!item.appliedOfferId) continue;
+      const offer = cart.offers.find((o) => o.id === item.appliedOfferId);
+      if (!offer || typeof offer.maxPerCustomer !== 'number' || offer.maxPerCustomer <= 0) continue;
+      const entry = limitedOfferUsage.get(offer.id) ?? {
+        name: offer.name,
+        limit: offer.maxPerCustomer,
+        quantity: 0,
+        productNames: [],
+      };
+      entry.quantity += item.quantity;
+      if (!entry.productNames.includes(item.product.name)) entry.productNames.push(item.product.name);
+      limitedOfferUsage.set(offer.id, entry);
+    }
+    for (const { name, limit, quantity, productNames } of limitedOfferUsage.values()) {
+      if (quantity > limit) {
+        return badRequest(
+          `Only ${limit} unit${limit === 1 ? '' : 's'} allowed per customer for ${name}. Please keep just ${limit} of ${productNames.join(', ')} in your cart.`
+        );
+      }
     }
 
     const customer = getCustomerFromRequest(request);
 
     // The limit is per person, not per order: units already ordered earlier count too.
     const ensureWithinPersonLimit = async (session?: ClientSession) => {
-      if (limitedQty.size === 0 && offerUnits === 0) return;
+      if (limitedQty.size === 0 && limitedOfferUsage.size === 0) return;
       const already = await previousPurchases(
         { email, phone, customerId: customer?.sub ?? null, shippingAddress, pincode },
         [...limitedQty.keys()],
+        [...limitedOfferUsage.keys()],
         session
       );
-      if (offerUnits > 0 && already.offerUnits + offerUnits > OFFER_UNITS_PER_CUSTOMER) {
-        throw new OrderError(
-          `You have already received a ₹1 offer item. The offer is limited to ${OFFER_UNITS_PER_CUSTOMER} item per customer. Please remove ${offerItems
-            .map((item) => item.product.name)
-            .join(', ')} from your cart.`,
-          409
-        );
+      for (const [offerId, { name, limit, quantity, productNames }] of limitedOfferUsage) {
+        const before = already.byOffer.get(offerId) ?? 0;
+        if (before + quantity > limit) {
+          throw new OrderError(
+            `You have already used the "${name}" offer (limit ${limit} per customer). Please remove ${productNames.join(', ')} from your cart.`,
+            409
+          );
+        }
       }
       for (const [productId, { name, limit, quantity }] of limitedQty) {
         const before = already.byProduct.get(productId) ?? 0;
         if (before + quantity > limit) {
           throw new OrderError(
             limit === 1 || before >= limit
-              ? `You have already ordered ${name}. This offer is limited to ${limit === 1 ? '1 unit' : `${limit} units`} per customer. Please remove it from your cart.`
+              ? `You have already ordered ${name}. This item is limited to ${limit === 1 ? '1 unit' : `${limit} units`} per customer. Please remove it from your cart.`
               : `${name} is limited to ${limit} units per customer and you have already ordered ${before}. Please reduce the quantity.`,
             409
           );
@@ -181,6 +194,7 @@ export async function POST(request: NextRequest) {
         gstAmount: totals.lines[i].gstAmount,
         selectedVariantId: item.selectedVariantId,
         variantName: item.variantName,
+        appliedOfferId: item.appliedOfferId,
       };
     });
 

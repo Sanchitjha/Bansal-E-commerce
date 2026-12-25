@@ -16,9 +16,10 @@ import {
   BulkEnquiryStatus,
   CategoryType,
   ReviewItem,
+  PromoOffer,
 } from '@/types';
 import { DEFAULT_SETTINGS } from '@/lib/default-settings';
-import { computeCartTotals, getUnitPriceForProduct as unitPriceFor, getMaxOrderLimit } from '@/lib/pricing';
+import { computeCartTotals, getUnitPriceForProduct as unitPriceFor, getMaxOrderLimit, isOfferLive } from '@/lib/pricing';
 import { trackAddToCart } from '@/lib/metaPixel';
 
 interface CartTotals {
@@ -76,6 +77,7 @@ export interface InitialStoreData {
   products: Product[];
   heroBanners: HeroBanner[];
   creatorVideos?: CreatorVideo[];
+  offers?: PromoOffer[];
   settings: SiteSettings | null;
 }
 
@@ -95,6 +97,7 @@ export type ToastType = 'error' | 'success' | 'info';
 
 type ProductInput = Omit<Product, 'id' | 'createdAt' | 'updatedAt'> & { id?: string };
 type CouponInput = Omit<Coupon, 'id' | 'usageCount'> & { id?: string };
+type OfferInput = Omit<PromoOffer, 'id'> & { id?: string };
 
 interface LuminaryContextType {
   formatPrice: (amountInINR: number) => string;
@@ -104,6 +107,8 @@ interface LuminaryContextType {
   wishlist: string[];
   orders: Order[];
   coupons: Coupon[];
+  offers: PromoOffer[];
+  adminOffers: PromoOffer[];
   heroBanners: HeroBanner[];
   adminBanners: HeroBanner[];
   creatorVideos: CreatorVideo[];
@@ -178,6 +183,9 @@ interface LuminaryContextType {
   updateEnquiryStatus: (enquiryId: string, status: BulkEnquiryStatus) => Promise<void>;
   saveCoupon: (coupon: CouponInput) => Promise<void>;
   toggleCouponStatus: (couponId: string) => Promise<void>;
+  saveOffer: (offer: OfferInput) => Promise<void>;
+  toggleOfferStatus: (offerId: string) => Promise<void>;
+  deleteOffer: (offerId: string) => Promise<void>;
   updateSettings: (newSettings: SiteSettings) => Promise<void>;
   addStockAdjustment: (productId: string, qtyChange: number, reason: string) => Promise<void>;
 }
@@ -219,6 +227,8 @@ export const LuminaryProvider: React.FC<{ children: React.ReactNode; initialData
   const [wishlist, setWishlist] = useState<string[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [coupons, setCoupons] = useState<Coupon[]>([]);
+  const [offers, setOffers] = useState<PromoOffer[]>(initialData?.offers ?? []);
+  const [adminOffers, setAdminOffers] = useState<PromoOffer[]>([]);
   const [heroBanners, setHeroBanners] = useState<HeroBanner[]>(initialData?.heroBanners ?? []);
   const [adminBanners, setAdminBanners] = useState<HeroBanner[]>([]);
   const [creatorVideos, setCreatorVideos] = useState<CreatorVideo[]>(initialData?.creatorVideos ?? []);
@@ -267,7 +277,7 @@ export const LuminaryProvider: React.FC<{ children: React.ReactNode; initialData
     try {
       const data = await apiRequest<CartApiPayload>('/api/cart');
       const safeItems = (data.items || []).map((it) => {
-        const lim = getMaxOrderLimit(it.product);
+        const lim = getMaxOrderLimit(it.product, offers);
         const q = Math.max(1, Math.min(it.quantity, lim));
         return q !== it.quantity ? { ...it, quantity: q, totalPrice: it.unitPrice * q } : it;
       });
@@ -276,12 +286,13 @@ export const LuminaryProvider: React.FC<{ children: React.ReactNode; initialData
     } catch {
       /* keep what we have */
     }
-  }, []);
+  }, [offers]);
 
   // Initial data load from the backend (server-rendered data is already in state; this refreshes it).
   useEffect(() => {
     apiRequest<Product[]>('/api/products').then(setProducts).catch(() => {});
     apiRequest<HeroBanner[]>('/api/hero-banners').then(setHeroBanners).catch(() => {});
+    apiRequest<PromoOffer[]>('/api/offers').then(setOffers).catch(() => {});
     apiRequest<SiteSettings>('/api/settings').then((s) => s && setSettings(s)).catch(() => {});
     apiRequest<{ online: boolean; cod: boolean; email: boolean }>('/api/payments/config').then(setPaymentOptions).catch(() => {});
     refreshCart();
@@ -294,11 +305,11 @@ export const LuminaryProvider: React.FC<{ children: React.ReactNode; initialData
   }, [refreshCart, refreshCustomer]);
 
   const getUnitPriceForProduct = (product: Product, quantity: number, selectedVariantId?: string): number =>
-    unitPriceFor(product, quantity, selectedVariantId);
+    unitPriceFor(product, quantity, selectedVariantId, offers);
 
   const addToCart = async (product: Product, quantity: number = 1, selectedVariantId?: string): Promise<boolean> => {
     try {
-      const maxLimit = getMaxOrderLimit(product);
+      const maxLimit = getMaxOrderLimit(product, offers);
       const existing = cart.find((i) => i.product.id === product.id);
       const currentQty = existing ? existing.quantity : 0;
       if (currentQty + quantity > maxLimit) {
@@ -344,7 +355,7 @@ export const LuminaryProvider: React.FC<{ children: React.ReactNode; initialData
     try {
       const item = cart.find((i) => i.product.id === productId);
       if (item && quantity > item.quantity) {
-        const lim = getMaxOrderLimit(item.product);
+        const lim = getMaxOrderLimit(item.product, offers);
         if (quantity > lim) {
           showToast(
             lim === 1
@@ -580,6 +591,7 @@ export const LuminaryProvider: React.FC<{ children: React.ReactNode; initialData
     setActivityLogs([]);
     setSheetSyncLogs([]);
     setCoupons([]);
+    setAdminOffers([]);
     setAdminProducts([]);
     setAdminBanners([]);
   };
@@ -594,12 +606,13 @@ export const LuminaryProvider: React.FC<{ children: React.ReactNode; initialData
   };
 
   const refreshAdminData = useCallback(async () => {
-    const [ordersData, enquiriesData, activityData, sheetData, couponsData, productsData, bannersData, videosData] = await Promise.all([
+    const [ordersData, enquiriesData, activityData, sheetData, couponsData, offersData, productsData, bannersData, videosData] = await Promise.all([
       apiRequest<Order[]>('/api/orders').catch(() => []),
       apiRequest<BulkEnquiry[]>('/api/bulk-enquiries').catch(() => []),
       apiRequest<ActivityLog[]>('/api/activity-logs').catch(() => []),
       apiRequest<GoogleSheetSyncLog[]>('/api/sheet-sync-logs').catch(() => []),
       apiRequest<Coupon[]>('/api/coupons').catch(() => []),
+      apiRequest<PromoOffer[]>('/api/offers').catch(() => []),
       apiRequest<Product[]>('/api/products?includeInactive=true').catch(() => []),
       apiRequest<HeroBanner[]>('/api/hero-banners').catch(() => []),
       apiRequest<CreatorVideo[]>('/api/creator-videos').catch(() => []),
@@ -609,6 +622,8 @@ export const LuminaryProvider: React.FC<{ children: React.ReactNode; initialData
     setActivityLogs(activityData);
     setSheetSyncLogs(sheetData);
     setCoupons(couponsData);
+    setAdminOffers(offersData);
+    setOffers(offersData.filter((o) => isOfferLive(o)));
     setAdminProducts(productsData);
     setAdminBanners(bannersData);
     setAdminCreatorVideos(videosData);
@@ -696,6 +711,39 @@ export const LuminaryProvider: React.FC<{ children: React.ReactNode; initialData
     setCoupons((prev) => prev.map((c) => (c.id === couponId ? updated : c)));
   };
 
+  const saveOffer = async (offer: OfferInput) => {
+    const { id, ...rest } = offer;
+    const saved = id
+      ? await apiRequest<PromoOffer>(`/api/offers/${id}`, { method: 'PUT', body: JSON.stringify(rest) })
+      : await apiRequest<PromoOffer>('/api/offers', { method: 'POST', body: JSON.stringify(rest) });
+    setAdminOffers((prev) => {
+      const next = upsertById(prev, saved);
+      setOffers(next.filter((o) => isOfferLive(o)));
+      return next;
+    });
+    await refreshCart();
+  };
+
+  const toggleOfferStatus = async (offerId: string) => {
+    const updated = await apiRequest<PromoOffer>(`/api/offers/${offerId}`, { method: 'PATCH' });
+    setAdminOffers((prev) => {
+      const next = prev.map((o) => (o.id === offerId ? updated : o));
+      setOffers(next.filter((o) => isOfferLive(o)));
+      return next;
+    });
+    await refreshCart();
+  };
+
+  const deleteOffer = async (offerId: string) => {
+    await apiRequest(`/api/offers/${offerId}`, { method: 'DELETE' });
+    setAdminOffers((prev) => {
+      const next = prev.filter((o) => o.id !== offerId);
+      setOffers(next.filter((o) => isOfferLive(o)));
+      return next;
+    });
+    await refreshCart();
+  };
+
   const updateSettings = async (newSettings: SiteSettings) => {
     const saved = await apiRequest<SiteSettings>('/api/settings', { method: 'PUT', body: JSON.stringify(newSettings) });
     setSettings(saved);
@@ -720,6 +768,8 @@ export const LuminaryProvider: React.FC<{ children: React.ReactNode; initialData
         wishlist,
         orders,
         coupons,
+        offers,
+        adminOffers,
         heroBanners,
         adminBanners,
         creatorVideos,
@@ -775,6 +825,9 @@ export const LuminaryProvider: React.FC<{ children: React.ReactNode; initialData
         updateEnquiryStatus,
         saveCoupon,
         toggleCouponStatus,
+        saveOffer,
+        toggleOfferStatus,
+        deleteOffer,
         updateSettings,
         addStockAdjustment,
       }}

@@ -1,6 +1,6 @@
 import { CATEGORY_TYPES, isOneOf } from './validators';
 
-const STRING_FIELDS = ['name', 'sku', 'subcategory', 'brand', 'shortDescription', 'longDescription', 'hsnCode', 'dimensionsCm', 'seoTitle', 'metaDescription', 'urlSlug'] as const;
+const STRING_FIELDS = ['name', 'sku', 'subcategory', 'brand', 'shortDescription', 'longDescription', 'hsnCode', 'dimensionsCm', 'netQuantity', 'seoTitle', 'metaDescription', 'urlSlug'] as const;
 const NUMBER_FIELDS = ['mrp', 'sellingPrice', 'costPrice', 'discountPercent', 'gstRate', 'stock', 'lowStockThreshold', 'weightKg', 'priorityOrder', 'rating', 'reviewsCount'] as const;
 const BOOLEAN_FIELDS = ['isFeatured', 'isBestSeller', 'isNewArrival', 'isHomepagePriority', 'isBulkAvailable'] as const;
 const STRING_ARRAY_FIELDS = ['images', 'videos', 'keywords'] as const;
@@ -63,6 +63,18 @@ export function parseProductInput(body: Record<string, unknown>, partial: boolea
   if (body.variants !== undefined) {
     if (!Array.isArray(body.variants)) return { error: 'variants must be a list.' };
     data.variants = body.variants;
+  }
+
+  if (body.maxOrderQuantity !== undefined) {
+    if (body.maxOrderQuantity === null || body.maxOrderQuantity === '') {
+      data.maxOrderQuantity = null;
+    } else {
+      const limit = Number(body.maxOrderQuantity);
+      if (!Number.isInteger(limit) || limit < 1) {
+        return { error: 'Max order quantity must be a whole number of 1 or more.' };
+      }
+      data.maxOrderQuantity = limit;
+    }
   }
 
   if (!partial) {

@@ -82,8 +82,55 @@ export interface CartItem {
   variantName?: string;
   variantSku?: string;
   variantMrp?: number;
-  /** True when this item is a ₹1 offer item but the offer was already used by an item added earlier. */
+  /** ID & name of the active promotional offer applied to this item, if any. */
+  appliedOfferId?: string;
+  appliedOfferName?: string;
+  /** True when a per-customer promotional offer limit was already used, so regular price was charged. */
   offerPriceRemoved?: boolean;
+}
+
+export type OfferScope = 'all' | 'category' | 'subcategory' | 'products';
+export type OfferDiscountType = 'percentage' | 'flat_off' | 'fixed_price';
+
+export interface PromoOffer {
+  id: string;
+  name: string;
+  badgeText: string;
+  discountType: OfferDiscountType;
+  value: number;
+  scope: OfferScope;
+  category?: CategoryType | '';
+  subcategory?: string;
+  productIds?: string[];
+  maxPerCustomer?: number | null;
+  startsAt?: string | null;
+  endsAt?: string | null;
+  isActive: boolean;
+}
+
+export type PromoTheme = 'emerald' | 'festive' | 'crimson' | 'royal';
+
+export interface PromoHighlightCard {
+  badge: string;
+  title: string;
+  subtitle: string;
+  bullets: string[];
+  buttonText: string;
+  destinationUrl: string;
+  productId?: string;
+}
+
+export interface PromoSectionConfig {
+  enabled: boolean;
+  theme: PromoTheme;
+  badgeText: string;
+  eyebrow: string;
+  title: string;
+  subtitle: string;
+  ctaLabel: string;
+  ctaHref: string;
+  productIds: string[];
+  highlightCards: PromoHighlightCard[];
 }
 
 export interface Coupon {
@@ -114,6 +161,7 @@ export interface OrderItem {
   taxableValue?: number;
   selectedVariantId?: string;
   variantName?: string;
+  appliedOfferId?: string;
 }
 
 export type OrderStatus =
@@ -247,4 +295,10 @@ export interface SiteSettings {
   instagramUrl?: string;
   facebookUrl?: string;
   youtubeUrl?: string;
+  announcementEnabled?: boolean;
+  announcementMessages?: string[];
+  cartPromoText?: string;
+  cartPromoTag?: string;
+  promoSection?: PromoSectionConfig;
+  diwaliCleanupDone?: boolean;
 }

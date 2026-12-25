@@ -19,14 +19,14 @@ const chipOn = 'bg-black border-black text-white';
 const chipOff = 'bg-white border-stone-300 text-slate-700 hover:border-black';
 
 export const CollectionView: React.FC<CollectionViewProps> = ({ slug, price, sort }) => {
-  const { products } = useLuminary();
+  const { products, offers } = useLuminary();
   const shell = useShell();
   const router = useRouter();
 
   const collection = resolveCollection(slug, products);
   if (!collection) return <p className="max-w-[1400px] mx-auto px-4 py-20 text-center text-slate-500">This page is not available.</p>;
 
-  const shown = filterAndSort(collection.products, price, sort);
+  const shown = filterAndSort(collection.products, price, sort, offers);
   const base = collectionHref(slug);
   const href = (next: { price?: string; sort?: string }) => {
     const query = new URLSearchParams();

@@ -338,7 +338,7 @@ export const ProductFormModal: React.FC<Props> = ({ product, onClose }) => {
                 min="1"
                 step="1"
                 className={`${inputCls} font-mono`}
-                placeholder="Unlimited (leave blank) or 1 for ₹1 promo deals"
+                placeholder="Unlimited (leave blank) or 1 for promo deals"
                 value={f.maxOrderQuantity}
                 onChange={(e) => set('maxOrderQuantity', e.target.value)}
               />
@@ -348,7 +348,7 @@ export const ProductFormModal: React.FC<Props> = ({ product, onClose }) => {
                   onClick={() => set('maxOrderQuantity', '1')}
                   className="text-[11px] px-2 py-0.5 rounded bg-rose-950/60 hover:bg-rose-900/60 text-rose-300 border border-rose-800/60 transition"
                 >
-                  Limit: 1 per customer (₹1 deals)
+                  Limit: 1 per customer (promo)
                 </button>
                 <button
                   type="button"

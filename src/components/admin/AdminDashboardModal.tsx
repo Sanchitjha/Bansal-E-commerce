@@ -32,13 +32,14 @@ import { ActivityTab, OrderLogTab } from './tabs/LogsTab';
 import { SettingsTab } from './tabs/SettingsTab';
 import { VideosTab } from './tabs/VideosTab';
 import { ReviewsTab } from './tabs/ReviewsTab';
+import { OffersTab } from './tabs/OffersTab';
 
 interface AdminDashboardModalProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
-type TabId = 'overview' | 'products' | 'merch' | 'videos' | 'reviews' | 'orders' | 'bulk' | 'coupons' | 'inventory' | 'tax' | 'activity' | 'orderlog' | 'settings';
+type TabId = 'overview' | 'products' | 'merch' | 'offers' | 'videos' | 'reviews' | 'orders' | 'bulk' | 'coupons' | 'inventory' | 'tax' | 'activity' | 'orderlog' | 'settings';
 
 const AdminLoginForm: React.FC = () => {
   const { adminLogin } = useLuminary();
@@ -124,7 +125,8 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({ isOpen
   const tabs: { id: TabId; label: string; icon: React.ComponentType<{ className?: string }>; count?: number }[] = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'products', label: 'Products', icon: Package },
-    { id: 'merch', label: 'Homepage', icon: TrendingUp },
+    { id: 'merch', label: 'Banners & Home', icon: TrendingUp },
+    { id: 'offers', label: 'Offers & Promos', icon: Tag },
     { id: 'videos', label: 'Creator videos', icon: Video },
     { id: 'reviews', label: 'Reviews', icon: Star },
     { id: 'orders', label: 'Orders', icon: ShoppingBag, count: openOrders },
@@ -200,6 +202,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({ isOpen
               {activeTab === 'overview' && <OverviewTab />}
               {activeTab === 'products' && <ProductsTab />}
               {activeTab === 'merch' && <MerchandisingTab />}
+              {activeTab === 'offers' && <OffersTab />}
               {activeTab === 'videos' && <VideosTab />}
               {activeTab === 'reviews' && <ReviewsTab />}
               {activeTab === 'orders' && <OrdersTab />}

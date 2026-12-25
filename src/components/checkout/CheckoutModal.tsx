@@ -375,34 +375,29 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose, o
                   Order summary ({shownCart.length})
                 </h4>
 
-                {shownCart.some((i) => i.product.id === 'prod-attar-2ml' || i.product.subcategory === 'Gift sets') && (
-                  <div className="mb-3 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 font-medium text-[11px]">
-                      <span className="text-sm">🪔</span>
-                      <span>
-                        <strong>Diwali Offer:</strong>{' '}
-                        {[
-                          shownCart.some((i) => i.product.id === 'prod-attar-2ml') && '2 ml Attar @ ₹1',
-                          shownCart.some((i) => i.product.subcategory === 'Gift sets') && 'Gift Pack @ ₹549',
-                        ]
-                          .filter(Boolean)
-                          .join(' • ')}
-                      </span>
+                {(settings.cartPromoText || shownCart.some((i) => i.appliedOfferName)) && (
+                  <div className="mb-3 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950 text-xs flex items-center justify-between gap-2">
+                    <span className="font-medium text-[11px]">
+                      <strong>Offer Applied:</strong>{' '}
+                      {shownCart
+                        .map((i) => i.appliedOfferName)
+                        .filter((v, idx, arr): v is string => !!v && arr.indexOf(v) === idx)
+                        .join(' • ') || settings.cartPromoText}
                     </span>
-                    <span className="shrink-0 px-2 py-0.5 rounded-full bg-amber-200/80 text-amber-900 font-bold text-[10px] border border-amber-300">
-                      APPLIED
+                    <span className="shrink-0 px-2 py-0.5 rounded-full bg-emerald-200/80 text-emerald-900 font-bold text-[10px] border border-emerald-300">
+                      {settings.cartPromoTag || 'APPLIED'}
                     </span>
                   </div>
                 )}
 
                 <div className="max-h-48 overflow-y-auto space-y-2 pr-1">
                   {shownCart.map((item) => (
-                    <div key={item.product.id} className="flex items-center justify-between text-sm">
+                    <div key={`${item.product.id}-${item.selectedVariantId || 'default'}`} className="flex items-center justify-between text-sm">
                       <div className="min-w-0 pr-2">
                         <p className="font-medium text-slate-900 truncate">{item.product.name}</p>
                         <p className="text-[11px] text-slate-500">Qty {item.quantity} × ₹{item.unitPrice.toLocaleString('en-IN')}</p>
                         {item.offerPriceRemoved && (
-                          <p className="text-[11px] text-amber-700 font-medium">₹1 offer is for one item only · original price</p>
+                          <p className="text-[11px] text-amber-700 font-medium">Offer limit reached · regular price applied</p>
                         )}
                       </div>
                       <span className="font-semibold text-slate-900 shrink-0">₹{item.totalPrice.toLocaleString('en-IN')}</span>

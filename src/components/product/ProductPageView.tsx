@@ -11,12 +11,12 @@ import { useShell } from '@/components/layout/StoreShell';
 import { ProductReviews } from './ProductReviews';
 import { ProductCard } from '@/components/home/ProductCard';
 import { trackViewContent } from '@/lib/metaPixel';
-import { getMaxOrderLimit } from '@/lib/pricing';
+import { getMaxOrderLimit, resolveProductOffer } from '@/lib/pricing';
 
 const CATEGORY_LABEL: Record<string, string> = { fragrance: 'Fragrances', ayurvedic: 'Ayurvedic Care', gadgets: 'Mini Gadgets' };
 
 export const ProductPageView: React.FC<{ product: Product }> = ({ product: initial }) => {
-  const { products, addToCart, getUnitPriceForProduct, settings } = useLuminary();
+  const { products, addToCart, getUnitPriceForProduct, settings, offers } = useLuminary();
   const shell = useShell();
 
   // Prefer the live copy so stock and price stay current after the page was cached.
@@ -38,7 +38,7 @@ export const ProductPageView: React.FC<{ product: Product }> = ({ product: initi
   const activeMrp = selectedVariant?.mrp ?? product.mrp;
   const activeSku = selectedVariant?.sku ?? product.sku;
   const activeStock = selectedVariant?.stock ?? product.stock;
-  const maxLimit = getMaxOrderLimit(product);
+  const maxLimit = getMaxOrderLimit(product, offers);
 
   const unitPrice = getUnitPriceForProduct(product, quantity, selectedVariantId);
   const inStock = activeStock > 0;
@@ -166,7 +166,7 @@ export const ProductPageView: React.FC<{ product: Product }> = ({ product: initi
                     >
                       <span className="font-bold">{v.name}</span>
                       <span className={isSelected ? 'text-amber-200 font-bold' : 'text-slate-500 font-normal'}>
-                        ₹{v.price.toLocaleString('en-IN')}
+                        ₹{resolveProductOffer(product, offers, v.price).price.toLocaleString('en-IN')}
                       </span>
                     </button>
                   );

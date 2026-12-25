@@ -32,6 +32,12 @@ export const BULK_ENQUIRY_STATUSES = [
 
 export const COUPON_TYPES = ['percentage', 'flat'] as const;
 
+export const OFFER_SCOPES = ['all', 'category', 'subcategory', 'products'] as const;
+
+export const OFFER_DISCOUNT_TYPES = ['percentage', 'flat_off', 'fixed_price'] as const;
+
+export const PROMO_THEMES = ['emerald', 'festive', 'crimson', 'royal'] as const;
+
 export function isOneOf<T extends readonly string[]>(list: T, value: unknown): value is T[number] {
   return typeof value === 'string' && (list as readonly string[]).includes(value);
 }

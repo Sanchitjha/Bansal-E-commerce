@@ -1,15 +1,99 @@
 // Shared by the server (authoritative totals at checkout) and the browser (cart display),
 // so it must stay free of server-only imports.
 
+import type { PromoOffer } from '@/types';
+
 export interface BulkSlab {
   minQty: number;
   pricePerUnit: number;
 }
 
+export type OfferTargetProduct = {
+  _id?: unknown;
+  id?: unknown;
+  category: string;
+  subcategory?: string | null;
+  sellingPrice: number;
+  variants?: unknown;
+  bulkSlabs?: unknown;
+  isBulkAvailable?: boolean;
+  maxOrderQuantity?: number | null;
+};
+
+export function isOfferLive(offer: PromoOffer, now = new Date()): boolean {
+  if (!offer.isActive) return false;
+  if (offer.startsAt) {
+    const start = new Date(offer.startsAt);
+    if (!Number.isNaN(start.getTime()) && start > now) return false;
+  }
+  if (offer.endsAt) {
+    const end = new Date(offer.endsAt);
+    if (!Number.isNaN(end.getTime()) && end < now) return false;
+  }
+  return true;
+}
+
+export function offerMatchesProduct(
+  offer: PromoOffer,
+  product: { _id?: unknown; id?: unknown; category: string; subcategory?: string | null }
+): boolean {
+  const pid = String(product.id ?? product._id ?? '');
+  switch (offer.scope) {
+    case 'all':
+      return true;
+    case 'category':
+      return !!offer.category && product.category === offer.category;
+    case 'subcategory':
+      return !!offer.subcategory && (product.subcategory ?? '').trim().toLowerCase() === offer.subcategory.trim().toLowerCase();
+    case 'products':
+      return Array.isArray(offer.productIds) && offer.productIds.includes(pid);
+    default:
+      return false;
+  }
+}
+
+export function applyOfferToPrice(basePrice: number, offer: PromoOffer): number {
+  if (!(basePrice > 0)) return basePrice;
+  let price = basePrice;
+  if (offer.discountType === 'percentage') {
+    const pct = Math.min(100, Math.max(0, Number(offer.value) || 0));
+    price = basePrice * (1 - pct / 100);
+  } else if (offer.discountType === 'flat_off') {
+    const off = Math.max(0, Number(offer.value) || 0);
+    price = Math.max(1, basePrice - off);
+  } else if (offer.discountType === 'fixed_price') {
+    const fixed = Math.max(1, Number(offer.value) || basePrice);
+    price = Math.min(basePrice, fixed);
+  }
+  return Math.round(price * 100) / 100;
+}
+
+/** Finds the best live promotional offer for a product at a given base price. */
+export function resolveProductOffer(
+  product: { _id?: unknown; id?: unknown; category: string; subcategory?: string | null; sellingPrice: number },
+  offers: PromoOffer[] = [],
+  basePrice = product.sellingPrice,
+  now = new Date()
+): { price: number; offer: PromoOffer | null } {
+  let bestPrice = basePrice;
+  let bestOffer: PromoOffer | null = null;
+  for (const offer of offers) {
+    if (!isOfferLive(offer, now)) continue;
+    if (!offerMatchesProduct(offer, product)) continue;
+    const candidate = applyOfferToPrice(basePrice, offer);
+    if (candidate < bestPrice) {
+      bestPrice = candidate;
+      bestOffer = offer;
+    }
+  }
+  return { price: bestPrice, offer: bestOffer };
+}
+
 export function getUnitPriceForProduct(
-  product: { isBulkAvailable?: boolean; bulkSlabs?: unknown; sellingPrice: number; variants?: unknown },
+  product: OfferTargetProduct,
   quantity: number,
-  selectedVariantId?: string
+  selectedVariantId?: string,
+  offers: PromoOffer[] = []
 ): number {
   let basePrice = product.sellingPrice;
   if (selectedVariantId && Array.isArray(product.variants) && product.variants.length > 0) {
@@ -20,60 +104,34 @@ export function getUnitPriceForProduct(
     }
   }
 
+  const { price: offerPrice } = resolveProductOffer(product, offers, basePrice);
+
   const slabs = (product.bulkSlabs as BulkSlab[] | null) ?? [];
-  if (!product.isBulkAvailable || slabs.length === 0) return basePrice;
+  if (!product.isBulkAvailable || slabs.length === 0) return offerPrice;
   const applicable = [...slabs].sort((a, b) => b.minQty - a.minQty).find((slab) => quantity >= slab.minQty);
-  return applicable ? applicable.pricePerUnit : basePrice;
-}
-
-/** Diwali offer products: always one unit per customer, whatever the admin settings say. */
-export const ONE_PER_CUSTOMER_PRODUCT_IDS = ['prod-attar-2ml'];
-export const ONE_PER_CUSTOMER_PRODUCT_SLUGS = ['diwali-special-attar-2ml'];
-
-/** Anything sold at or below this price (₹1-style promotional offers) is an offer item. */
-export const OFFER_PRICE_LIMIT = 10;
-
-/** Max offer (₹1-style) units one customer may get in total, across all offer products and all orders. */
-export const OFFER_UNITS_PER_CUSTOMER = 1;
-
-type LimitProduct = {
-  _id?: unknown;
-  id?: unknown;
-  urlSlug?: string | null;
-  maxOrderQuantity?: number | null;
-  sellingPrice: number;
-  variants?: unknown;
-  bulkSlabs?: unknown;
-};
-
-/** The lowest price this product can be bought at: its own price, any variant price or any bulk slab price. */
-function lowestPossiblePrice(product: LimitProduct): number {
-  const prices = [Number(product.sellingPrice)];
-  if (Array.isArray(product.variants)) {
-    for (const v of product.variants as Array<{ price?: unknown }>) prices.push(Number(v?.price));
-  }
-  if (Array.isArray(product.bulkSlabs)) {
-    for (const slab of product.bulkSlabs as Array<{ pricePerUnit?: unknown }>) prices.push(Number(slab?.pricePerUnit));
-  }
-  const valid = prices.filter((p) => Number.isFinite(p) && p > 0);
-  return valid.length ? Math.min(...valid) : Infinity;
-}
-
-/** True for the Diwali offer products and anything that can be bought for ₹10 or less. */
-export function isOfferProduct(product: LimitProduct): boolean {
-  const id = String(product._id ?? product.id ?? '');
-  if (ONE_PER_CUSTOMER_PRODUCT_IDS.includes(id)) return true;
-  if (product.urlSlug && ONE_PER_CUSTOMER_PRODUCT_SLUGS.includes(product.urlSlug)) return true;
-  return lowestPossiblePrice(product) <= OFFER_PRICE_LIMIT;
+  const slabPrice = applicable ? applicable.pricePerUnit : basePrice;
+  return Math.min(offerPrice, slabPrice);
 }
 
 /** Returns the maximum units of a product one customer may buy (across all of their orders). */
-export function getMaxOrderLimit(product: LimitProduct): number {
-  if (isOfferProduct(product)) return OFFER_UNITS_PER_CUSTOMER;
+export function getMaxOrderLimit(
+  product: { _id?: unknown; id?: unknown; category?: string; subcategory?: string | null; sellingPrice?: number; maxOrderQuantity?: number | null },
+  offers: PromoOffer[] = []
+): number {
+  let limit = Infinity;
   if (typeof product.maxOrderQuantity === 'number' && product.maxOrderQuantity > 0) {
-    return product.maxOrderQuantity;
+    limit = Math.min(limit, product.maxOrderQuantity);
   }
-  return Infinity;
+  if (offers.length > 0 && product.category && typeof product.sellingPrice === 'number') {
+    const { offer } = resolveProductOffer(
+      { _id: product._id, id: product.id, category: product.category, subcategory: product.subcategory, sellingPrice: product.sellingPrice },
+      offers
+    );
+    if (offer && typeof offer.maxPerCustomer === 'number' && offer.maxPerCustomer > 0) {
+      limit = Math.min(limit, offer.maxPerCustomer);
+    }
+  }
+  return limit;
 }
 
 export interface PricingLine {

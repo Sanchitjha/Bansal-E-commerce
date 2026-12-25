@@ -4,7 +4,6 @@ import { db, type IOrder } from './models';
 import { withTransaction } from './db';
 import { revalidateCatalog } from './data';
 import { addCartItem, setCartCoupon, setCartItemQuantity } from './cart-ops';
-import { OFFER_PRICE_LIMIT } from './pricing';
 
 export class OrderError extends Error {
   constructor(message: string, public status = 400) {
@@ -27,8 +26,8 @@ export const normalizeAddress = (s: string) => s.toLowerCase().replace(/[^a-z0-9
 export interface PreviousPurchases {
   /** Units of each requested product this person already ordered. */
   byProduct: Map<string, number>;
-  /** ₹1-style offer units this person already got, across all offer products. */
-  offerUnits: number;
+  /** Units of each limited promotional offer this person already received. */
+  byOffer: Map<string, number>;
 }
 
 /**
@@ -39,9 +38,10 @@ export interface PreviousPurchases {
 export async function previousPurchases(
   who: { email: string; phone: string; customerId?: string | null; shippingAddress?: string; pincode?: string },
   productIds: string[],
+  offerIds: string[] = [],
   session?: ClientSession
 ): Promise<PreviousPurchases> {
-  const result: PreviousPurchases = { byProduct: new Map(), offerUnits: 0 };
+  const result: PreviousPurchases = { byProduct: new Map(), byOffer: new Map() };
 
   const m = await db();
   const person: Record<string, unknown>[] = [{ email: new RegExp(`^${escapeRegex(who.email)}$`, 'i') }, { phone: who.phone }];
@@ -49,18 +49,15 @@ export async function previousPurchases(
   // Same house, different phone/email: only comparable on orders to the same pincode.
   if (who.pincode) person.push({ pincode: who.pincode });
 
+  const itemFilters: Record<string, unknown>[] = [];
+  if (productIds.length > 0) itemFilters.push({ 'items.productId': { $in: productIds } });
+  if (offerIds.length > 0) itemFilters.push({ 'items.appliedOfferId': { $in: offerIds } });
+  if (itemFilters.length === 0) return result;
+
   const query = m.Order.find({
     orderStatus: { $ne: 'Cancelled' },
     paymentStatus: { $ne: 'Failed' },
-    $and: [
-      { $or: person },
-      {
-        $or: [
-          { 'items.productId': { $in: productIds } },
-          { 'items.unitPrice': { $lte: OFFER_PRICE_LIMIT } },
-        ],
-      },
-    ],
+    $and: [{ $or: person }, { $or: itemFilters }],
   })
     .select('items email phone customerId pincode shippingAddress')
     .lean();
@@ -74,16 +71,16 @@ export async function previousPurchases(
     (!!who.customerId && o.customerId === who.customerId) ||
     (!!address && address.length >= 8 && o.pincode === who.pincode && normalizeAddress(String(o.shippingAddress ?? '')) === address);
 
-  const wanted = new Set(productIds);
+  const wantedProducts = new Set(productIds);
+  const wantedOffers = new Set(offerIds);
   for (const order of await query) {
     if (!samePerson(order)) continue;
-    for (const raw of order.items as Array<{ productId?: unknown; quantity?: unknown; unitPrice?: unknown }>) {
+    for (const raw of order.items as Array<{ productId?: unknown; quantity?: unknown; appliedOfferId?: unknown }>) {
       const id = String(raw?.productId ?? '');
       const qty = Number(raw?.quantity) || 0;
-      const unitPrice = Number(raw?.unitPrice);
-      if (wanted.has(id)) result.byProduct.set(id, (result.byProduct.get(id) ?? 0) + qty);
-      // Only items actually sold at the offer price used up the offer.
-      if (Number.isFinite(unitPrice) && unitPrice <= OFFER_PRICE_LIMIT) result.offerUnits += qty;
+      const offerId = raw?.appliedOfferId ? String(raw.appliedOfferId) : '';
+      if (wantedProducts.has(id)) result.byProduct.set(id, (result.byProduct.get(id) ?? 0) + qty);
+      if (offerId && wantedOffers.has(offerId)) result.byOffer.set(offerId, (result.byOffer.get(offerId) ?? 0) + qty);
     }
   }
   return result;

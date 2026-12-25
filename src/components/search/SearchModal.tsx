@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { X, Search, SlidersHorizontal, Star, ShoppingBag, Eye } from 'lucide-react';
 import { useLuminary } from '@/context/LuminaryContext';
+import { resolveProductOffer } from '@/lib/pricing';
 import { Product, CategoryType } from '@/types';
 
 interface SearchModalProps {
@@ -16,7 +17,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
   onClose,
   onSelectProduct,
 }) => {
-  const { products } = useLuminary();
+  const { products, offers } = useLuminary();
   const [query, setQuery] = useState('');
   const [selectedCat, setSelectedCat] = useState<CategoryType | 'all'>('all');
   const [maxPrice, setMaxPrice] = useState<number>(5000);
@@ -33,8 +34,9 @@ export const SearchModal: React.FC<SearchModalProps> = ({
       p.shortDescription.toLowerCase().includes(query.toLowerCase()) ||
       (p.keywords && p.keywords.some((k) => k.toLowerCase().includes(query.toLowerCase())));
 
+    const effectivePrice = resolveProductOffer(p, offers).price;
     const matchesCat = selectedCat === 'all' || p.category === selectedCat;
-    const matchesPrice = p.sellingPrice <= maxPrice;
+    const matchesPrice = effectivePrice <= maxPrice;
     const matchesStock = !inStockOnly || p.stock > 0;
 
     return matchesQuery && matchesCat && matchesPrice && matchesStock;
@@ -131,7 +133,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
 
                     <div className="flex items-center justify-between mt-1">
                       <span className="font-mono text-xs font-bold text-brand-green-700">
-                        ₹{prod.sellingPrice.toLocaleString()}
+                        ₹{resolveProductOffer(prod, offers).price.toLocaleString()}
                       </span>
                       <span className="text-[10px] text-brand-green-700 underline font-semibold flex items-center gap-1">
                         <Eye className="w-3 h-3" /> View Product

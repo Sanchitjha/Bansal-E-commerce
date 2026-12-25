@@ -372,6 +372,41 @@ const heroBannerSchema = new Schema<IHeroBanner>(
   options()
 );
 
+export interface IPromoOffer {
+  _id: string;
+  name: string;
+  badgeText: string;
+  discountType: string;
+  value: number;
+  scope: string;
+  category?: string | null;
+  subcategory?: string | null;
+  productIds: string[];
+  maxPerCustomer?: number | null;
+  startsAt?: Date | null;
+  endsAt?: Date | null;
+  isActive: boolean;
+  createdAt: Date;
+}
+const promoOfferSchema = new Schema<IPromoOffer>(
+  {
+    ...idField,
+    name: { type: String, required: true },
+    badgeText: { type: String, default: '' },
+    discountType: { type: String, required: true },
+    value: { type: Number, required: true },
+    scope: { type: String, required: true, default: 'all' },
+    category: { type: String, default: null },
+    subcategory: { type: String, default: null },
+    productIds: { type: [String], default: [] },
+    maxPerCustomer: { type: Number, default: null },
+    startsAt: { type: Date, default: null },
+    endsAt: { type: Date, default: null },
+    isActive: { type: Boolean, default: true },
+  },
+  options({ timestamps: { createdAt: true, updatedAt: false } })
+);
+
 export interface ICreatorVideo {
   _id: string;
   title: string;
@@ -466,6 +501,12 @@ export interface ISiteSettings {
   instagramUrl?: string;
   facebookUrl?: string;
   youtubeUrl?: string;
+  announcementEnabled?: boolean;
+  announcementMessages?: string[];
+  cartPromoText?: string;
+  cartPromoTag?: string;
+  promoSection?: Record<string, unknown>;
+  diwaliCleanupDone?: boolean;
 }
 const siteSettingsSchema = new Schema<ISiteSettings>(
   {
@@ -487,6 +528,12 @@ const siteSettingsSchema = new Schema<ISiteSettings>(
     instagramUrl: { type: String, default: '' },
     facebookUrl: { type: String, default: '' },
     youtubeUrl: { type: String, default: '' },
+    announcementEnabled: { type: Boolean, default: true },
+    announcementMessages: { type: [String], default: [] },
+    cartPromoText: { type: String, default: '' },
+    cartPromoTag: { type: String, default: '' },
+    promoSection: { type: Schema.Types.Mixed, default: null },
+    diwaliCleanupDone: { type: Boolean, default: false },
   },
   options()
 );
@@ -573,6 +620,7 @@ const models = {
   Review: register('Review', reviewSchema),
   CartSession: register('CartSession', cartSessionSchema),
   Coupon: register('Coupon', couponSchema),
+  PromoOffer: register('PromoOffer', promoOfferSchema),
   Order: register('Order', orderSchema),
   BulkEnquiry: register('BulkEnquiry', bulkEnquirySchema),
   HeroBanner: register('HeroBanner', heroBannerSchema),

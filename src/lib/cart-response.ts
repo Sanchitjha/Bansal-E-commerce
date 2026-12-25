@@ -1,22 +1,37 @@
-import { db } from './models';
-import { OFFER_PRICE_LIMIT, OFFER_UNITS_PER_CUSTOMER, computeCartTotals, getMaxOrderLimit, getUnitPriceForProduct, type PricingLine } from './pricing';
+import { db, plain } from './models';
+import {
+  computeCartTotals,
+  getMaxOrderLimit,
+  getUnitPriceForProduct,
+  isOfferLive,
+  resolveProductOffer,
+  type BulkSlab,
+  type PricingLine,
+} from './pricing';
+import type { PromoOffer } from '@/types';
 
 /** Shared shape builder used by the cart, coupon and order routes so they always agree on prices. */
 export async function buildCartPayload(sessionId: string, customerState?: string) {
-  const { CartSession, Product, Coupon, SiteSettings } = await db();
+  const { CartSession, Product, Coupon, PromoOffer: PromoOfferModel, SiteSettings } = await db();
 
-  const [session, settings] = await Promise.all([CartSession.findById(sessionId).lean(), SiteSettings.findById('singleton').lean()]);
+  const [session, settings, rawOffers] = await Promise.all([
+    CartSession.findById(sessionId).lean(),
+    SiteSettings.findById('singleton').lean(),
+    PromoOfferModel.find({ isActive: true }).sort({ createdAt: -1 }),
+  ]);
+
+  const liveOffers = plain<PromoOffer[]>(rawOffers).filter((o) => isOfferLive(o));
 
   const lineItems = [...(session?.items ?? [])].sort((a, b) => +new Date(a.addedAt) - +new Date(b.addedAt));
   const productIds = lineItems.map((i) => i.productId);
-  const products = productIds.length ? await Product.find({ _id: { $in: productIds } }) : [];
+  const products = productIds.length ? await Product.find({ _id: { $in: productIds }, status: 'active' }) : [];
   const productById = new Map(products.map((p) => [p._id, p]));
 
   let needsDbSync = false;
-  // Only the first ₹1-style offer item added to the cart keeps its offer price; later ones cost their original price.
-  let offerUnitsLeft = OFFER_UNITS_PER_CUSTOMER;
+  // Track how many units of each limited-per-customer offer have already been allocated in this cart.
+  const offerUnitsUsed = new Map<string, number>();
 
-  // A product deleted after being added to a cart simply drops out of it.
+  // A product deleted or deactivated after being added to a cart simply drops out of it.
   const items = lineItems
     .filter((i) => productById.has(i.productId))
     .map((i) => {
@@ -24,6 +39,7 @@ export async function buildCartPayload(sessionId: string, customerState?: string
       let variantName: string | undefined;
       let variantSku: string | undefined;
       let lineMrp = product.mrp;
+      let basePrice = product.sellingPrice;
 
       if (i.selectedVariantId && Array.isArray(product.variants)) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -32,33 +48,46 @@ export async function buildCartPayload(sessionId: string, customerState?: string
           variantName = v.name;
           variantSku = v.sku;
           if (typeof v.mrp === 'number' && v.mrp > 0) lineMrp = v.mrp;
+          if (typeof v.price === 'number' && v.price > 0) basePrice = v.price;
         }
       }
 
-      const limit = getMaxOrderLimit(product);
+      const limit = getMaxOrderLimit(product, liveOffers);
       const effectiveQty = Math.max(1, Math.min(i.quantity, limit));
       if (effectiveQty !== i.quantity) {
         needsDbSync = true;
       }
 
-      let unitPrice = getUnitPriceForProduct(product, effectiveQty, i.selectedVariantId);
+      const { price: offerPrice, offer } = resolveProductOffer(product, liveOffers, basePrice);
+      let unitPrice = getUnitPriceForProduct(product, effectiveQty, i.selectedVariantId, liveOffers);
+      let appliedOfferId: string | undefined;
+      let appliedOfferName: string | undefined;
       let offerPriceRemoved = false;
-      if (unitPrice <= OFFER_PRICE_LIMIT) {
-        if (offerUnitsLeft >= effectiveQty) {
-          offerUnitsLeft -= effectiveQty;
+
+      if (offer && offerPrice <= unitPrice && offerPrice < basePrice) {
+        const cap = typeof offer.maxPerCustomer === 'number' && offer.maxPerCustomer > 0 ? offer.maxPerCustomer : Infinity;
+        const used = offerUnitsUsed.get(offer.id) ?? 0;
+        if (used + effectiveQty <= cap) {
+          offerUnitsUsed.set(offer.id, used + effectiveQty);
+          appliedOfferId = offer.id;
+          appliedOfferName = offer.name;
         } else {
-          // The ₹1 offer is already used by an item added earlier: charge the original (MRP) price.
-          const original = [lineMrp, product.mrp, product.sellingPrice].find((p) => typeof p === 'number' && p > OFFER_PRICE_LIMIT);
-          if (original) {
-            unitPrice = original;
-            offerPriceRemoved = true;
-          }
+          // Per-customer promotional quota already used in this cart: fall back to normal / bulk price.
+          const slabs = (product.bulkSlabs as BulkSlab[] | null) ?? [];
+          const slab = product.isBulkAvailable && slabs.length > 0
+            ? [...slabs].sort((a, b) => b.minQty - a.minQty).find((s) => effectiveQty >= s.minQty)
+            : undefined;
+          unitPrice = slab ? slab.pricePerUnit : basePrice;
+          offerPriceRemoved = true;
         }
       }
+
       return {
         product,
         quantity: effectiveQty,
         unitPrice,
+        appliedOfferId,
+        appliedOfferName,
         offerPriceRemoved,
         totalPrice: unitPrice * effectiveQty,
         selectedVariantId: i.selectedVariantId || undefined,
@@ -67,6 +96,10 @@ export async function buildCartPayload(sessionId: string, customerState?: string
         variantMrp: lineMrp,
       };
     });
+
+  if (lineItems.length !== items.length) {
+    needsDbSync = true;
+  }
 
   if (needsDbSync && session) {
     const clampedItems = items.map((it) => ({
@@ -101,5 +134,5 @@ export async function buildCartPayload(sessionId: string, customerState?: string
     customerState,
   });
 
-  return { items, appliedCoupon, totals, lines };
+  return { items, appliedCoupon, totals, lines, offers: liveOffers };
 }

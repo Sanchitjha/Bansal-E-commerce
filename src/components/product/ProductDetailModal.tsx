@@ -22,7 +22,7 @@ import { optimizeImage, videoPoster } from '@/lib/media';
 import { useLuminary } from '@/context/LuminaryContext';
 import { WhatsAppIcon } from '@/components/ui/WhatsAppIcon';
 import { trackViewContent } from '@/lib/metaPixel';
-import { getMaxOrderLimit } from '@/lib/pricing';
+import { getMaxOrderLimit, resolveProductOffer } from '@/lib/pricing';
 
 interface ProductDetailModalProps {
   product: Product | null;
@@ -37,7 +37,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   onOpenBulkModal,
   onDirectBuy,
 }) => {
-  const { wishlist, toggleWishlist, addToCart, getUnitPriceForProduct, settings } = useLuminary();
+  const { wishlist, toggleWishlist, addToCart, getUnitPriceForProduct, settings, offers } = useLuminary();
   const [selectedImage, setSelectedImage] = useState(product?.images?.[0] || '');
   const [selectedVideo, setSelectedVideo] = useState<string | null>(null);
   const [selectedVariantId, setSelectedVariantId] = useState<string>(product?.variants?.[0]?.id || '');
@@ -61,7 +61,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const activePrice = selectedVariant?.price ?? product.sellingPrice;
   const activeSku = selectedVariant?.sku ?? product.sku;
   const activeStock = selectedVariant?.stock ?? product.stock;
-  const maxLimit = getMaxOrderLimit(product);
+  const maxLimit = getMaxOrderLimit(product, offers);
+  const { offer: activeOffer } = resolveProductOffer(product, offers, activePrice);
 
   const isWishlisted = wishlist.includes(product.id);
   const currentUnitPrice = getUnitPriceForProduct(product, quantity, selectedVariantId);
@@ -155,9 +156,14 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 />
               )}
               <div className="absolute top-3 left-3 flex flex-col gap-1 z-10">
-                {product.discountPercent > 0 && (
+                {activeOffer?.badgeText && (
+                  <span className="px-2.5 py-1 rounded-md bg-brand-orange-500 text-white font-bold text-xs uppercase tracking-wider shadow">
+                    {activeOffer.badgeText}
+                  </span>
+                )}
+                {(activeMrp > currentUnitPrice) && (
                   <span className="px-2.5 py-1 rounded-md bg-rose-600 text-white font-bold text-xs uppercase tracking-wider shadow">
-                    {Math.round(((activeMrp - activePrice) / (activeMrp || 1)) * 100)}% OFF
+                    {Math.round(((activeMrp - currentUnitPrice) / (activeMrp || 1)) * 100)}% OFF
                   </span>
                 )}
                 {product.isBestSeller && (
@@ -278,7 +284,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                         >
                           <span>{v.name}</span>
                           <span className={isSelected ? 'text-amber-200 font-bold' : 'text-slate-500 font-normal'}>
-                            ₹{v.price.toLocaleString('en-IN')}
+                            ₹{resolveProductOffer(product, offers, v.price).price.toLocaleString('en-IN')}
                           </span>
                         </button>
                       );

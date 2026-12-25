@@ -1,4 +1,5 @@
-import type { CategoryType, Product } from '@/types';
+import type { CategoryType, Product, PromoOffer } from '@/types';
+import { resolveProductOffer } from './pricing';
 
 /** "Gift sets" -> "gift-sets" */
 export const slugify = (value: string) =>
@@ -130,14 +131,22 @@ export function resolveCollection(slug: string, products: Product[]): Collection
 }
 
 /** Applies the price band and sort order chosen on a collection page. */
-export function filterAndSort(products: Product[], price: string | undefined, sort: string | undefined): Product[] {
+export function filterAndSort(products: Product[], price: string | undefined, sort: string | undefined, offers: PromoOffer[] = []): Product[] {
+  const effectivePrice = (p: Product) => resolveProductOffer(p, offers).price;
   const band = PRICE_BANDS.find((b) => b.id === price);
-  const filtered = band ? products.filter(band.test) : [...products];
+  const filtered = band
+    ? products.filter((p) => {
+        const ep = effectivePrice(p);
+        if (band.id === 'under-1000') return ep < 1000;
+        if (band.id === '1000-2000') return ep >= 1000 && ep <= 2000;
+        return ep > 2000;
+      })
+    : [...products];
   switch (sort) {
     case 'price-asc':
-      return filtered.sort((a, b) => a.sellingPrice - b.sellingPrice);
+      return filtered.sort((a, b) => effectivePrice(a) - effectivePrice(b));
     case 'price-desc':
-      return filtered.sort((a, b) => b.sellingPrice - a.sellingPrice);
+      return filtered.sort((a, b) => effectivePrice(b) - effectivePrice(a));
     case 'new':
       return filtered.sort(byNewest);
     case 'rating':

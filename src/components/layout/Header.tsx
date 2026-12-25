@@ -6,6 +6,7 @@ import { Search, ShoppingBag, Truck, User, Menu, X } from 'lucide-react';
 import { useLuminary } from '@/context/LuminaryContext';
 import { optimizeImage } from '@/lib/media';
 import { CATEGORY_PAGES, PRICE_BANDS, collectionHref, resolveCollection, slugify } from '@/lib/collections';
+import { resolveProductOffer } from '@/lib/pricing';
 import type { Product } from '@/types';
 
 interface HeaderProps {
@@ -44,7 +45,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenQuiz,
   onOpenReviewModal,
 }) => {
-  const { getCartTotals, settings, products } = useLuminary();
+  const { getCartTotals, settings, products, offers } = useLuminary();
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -245,7 +246,7 @@ export const Header: React.FC<HeaderProps> = ({
                       <img src={optimizeImage(product.images[0], 120)} alt="" className="w-14 h-14 object-cover bg-stone-100 shrink-0" />
                       <span className="min-w-0">
                         <span className="block text-sm font-medium text-slate-900 leading-snug line-clamp-2 group-hover:text-brand-green-700">{product.name}</span>
-                        <span className="block text-xs text-slate-500 mt-0.5">₹{product.sellingPrice.toLocaleString('en-IN')}</span>
+                        <span className="block text-xs text-slate-500 mt-0.5">₹{resolveProductOffer(product, offers).price.toLocaleString('en-IN')}</span>
                       </span>
                     </Link>
                   </li>

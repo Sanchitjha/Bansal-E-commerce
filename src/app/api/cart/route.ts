@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { db } from '@/lib/models';
+import { db, plain } from '@/lib/models';
 import { attachCartCookie, getExistingCartSessionId, getOrCreateCartSession } from '@/lib/cart-session';
 import { addCartItem, clearCartItems, getCartItemQuantity, removeCartItem, setCartItemQuantity } from '@/lib/cart-ops';
 import { badRequest, notFound, serverError } from '@/lib/api-helpers';
 import { buildCartPayload } from '@/lib/cart-response';
-import { getMaxOrderLimit } from '@/lib/pricing';
+import { getMaxOrderLimit, isOfferLive } from '@/lib/pricing';
+import type { PromoOffer } from '@/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,15 +26,19 @@ export async function POST(request: NextRequest) {
     if (!productId || typeof productId !== 'string') return badRequest('productId is required');
     if (!Number.isInteger(quantity) || quantity < 1) return badRequest('quantity must be a whole number of at least 1');
 
-    const { Product } = await db();
-    const product = await Product.findById(productId);
+    const { Product, PromoOffer: PromoOfferModel } = await db();
+    const [product, rawOffers] = await Promise.all([
+      Product.findById(productId),
+      PromoOfferModel.find({ isActive: true }),
+    ]);
     if (!product || product.status !== 'active') return notFound('Product not found');
+    const liveOffers = plain<PromoOffer[]>(rawOffers).filter((o) => isOfferLive(o));
 
     const { sessionId, isNew } = await getOrCreateCartSession(request);
     const variantKey = typeof selectedVariantId === 'string' ? selectedVariantId : '';
 
     const wantedQty = (await getCartItemQuantity(sessionId, productId, variantKey)) + quantity;
-    const maxLimit = getMaxOrderLimit(product);
+    const maxLimit = getMaxOrderLimit(product, liveOffers);
     if (wantedQty > maxLimit) {
       return badRequest(
         maxLimit === 1
@@ -67,10 +72,14 @@ export async function PATCH(request: NextRequest) {
     if (!sessionId) return notFound('No cart found');
 
     if (quantity > 0) {
-      const { Product } = await db();
-      const product = await Product.findById(productId);
+      const { Product, PromoOffer: PromoOfferModel } = await db();
+      const [product, rawOffers] = await Promise.all([
+        Product.findById(productId),
+        PromoOfferModel.find({ isActive: true }),
+      ]);
       if (!product) return notFound('Product not found');
-      const maxLimit = getMaxOrderLimit(product);
+      const liveOffers = plain<PromoOffer[]>(rawOffers).filter((o) => isOfferLive(o));
+      const maxLimit = getMaxOrderLimit(product, liveOffers);
       if (quantity > maxLimit) {
         return badRequest(
           maxLimit === 1

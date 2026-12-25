@@ -207,6 +207,26 @@ export const MerchandisingTab: React.FC = () => {
                 <div>
                   <label className={labelCls}>Or opens this page on the site</label>
                   <input className={inputCls} value={b.destinationUrl} onChange={(e) => patch(i, { destinationUrl: e.target.value })} placeholder="/collections/gift-sets" />
+                  <div className="flex flex-wrap gap-1 mt-1.5">
+                    {[
+                      { label: 'All products', href: '/collections/all' },
+                      { label: 'Gift sets', href: '/collections/gift-sets' },
+                      { label: 'Perfumes', href: '/collections/perfumes' },
+                      { label: 'Attars', href: '/collections/attars' },
+                      { label: 'Ayurvedic', href: '/collections/ayurvedic-care' },
+                      { label: 'Gadgets', href: '/collections/mini-gadgets' },
+                      { label: 'Offers', href: '/#offers' },
+                    ].map((preset) => (
+                      <button
+                        key={preset.href}
+                        type="button"
+                        onClick={() => patch(i, { destinationUrl: preset.href, productId: undefined })}
+                        className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-gold-500/20 text-slate-300 hover:text-gold-200 border border-slate-700 transition"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
                   <p className="text-[10px] text-slate-500 mt-1">Used when no product is chosen. Leave empty to open the bulk quote form.</p>
                 </div>
                 <div>

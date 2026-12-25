@@ -50,7 +50,15 @@ export const SettingsTab: React.FC = () => {
     setError(null);
     setSaving(true);
     try {
-      await updateSettings({ ...f, blockedPincodes: f.blockedPincodes });
+      await updateSettings({
+        ...f,
+        blockedPincodes: f.blockedPincodes,
+        announcementEnabled: settings.announcementEnabled,
+        announcementMessages: settings.announcementMessages,
+        cartPromoText: settings.cartPromoText,
+        cartPromoTag: settings.cartPromoTag,
+        promoSection: settings.promoSection,
+      });
       showToast('Settings saved', 'success');
     } catch (err) {
       setError(errText(err));
